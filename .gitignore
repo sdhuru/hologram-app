@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+*.pyo
+uploads/
+bins/
+previews/
+*.bin
+probe_results.txt
+port20320_results.txt
+.DS_Store
