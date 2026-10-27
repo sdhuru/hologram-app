@@ -240,14 +240,14 @@ HTML = """
   <div>
     <div class="card" style="margin-bottom:16px">
       <h2>Add Content</h2>
-      <div class="drop-zone" id="drop-zone" onclick="document.getElementById('file-input').click()">
+      <div class="drop-zone" id="drop-zone" onclick="if(!window._dropping)document.getElementById('file-input').click()">
         <div class="icon">🌀</div>
         <strong style="color:#bbb;font-size:0.9rem">Drop image, GIF, or video here</strong>
         <p>PNG · JPG · GIF · MP4 · AVI</p>
         <p style="margin-top:4px;font-size:0.72rem">Square or circular images work best</p>
       </div>
       <input type="file" id="file-input" accept=".png,.jpg,.jpeg,.gif,.mp4,.avi,.mov"
-             onchange="openEditor(this.files[0])">
+             onchange="const f=this.files[0]; if(f){ const isVideo=/\.(mp4|mov|avi|mkv)$/i.test(f.name); if(isVideo) uploadFile(f); else openEditor(f); } this.value='';">
       <div class="progress" id="progress-bar-wrap">
         <div class="progress-bar" id="progress-bar"></div>
       </div>
@@ -388,8 +388,8 @@ function editorDraw() {
   ctx.restore();
 }
 
-// Mouse events
-const cc = document.getElementById('crop-container');
+// Mouse events (crop container set up after DOM ready)
+const cc = document.getElementById('crop-container') || document.createElement('div');
 cc.addEventListener('mousedown',  e => { edDragging = true; edLastX = e.clientX; edLastY = e.clientY; cc.style.cursor='grabbing'; });
 cc.addEventListener('mousemove',  e => {
   if (!edDragging) return;
@@ -445,13 +445,25 @@ async function editorEncode() {
 }
 
 // ── Drag & Drop ───────────────────────────────────────────────────────────────
-const dz = document.getElementById('drop-zone');
-dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
-dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
-dz.addEventListener('drop', e => {
-  e.preventDefault(); dz.classList.remove('drag');
-  if (e.dataTransfer.files[0]) openEditor(e.dataTransfer.files[0]);
-});
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop',     e => e.preventDefault());
+
+function initDropZone() {
+  const dz = document.getElementById('drop-zone');
+  if (!dz) return;
+  dz.addEventListener('dragenter', e => { e.preventDefault(); e.stopPropagation(); dz.classList.add('drag'); });
+  dz.addEventListener('dragover',  e => { e.preventDefault(); e.stopPropagation(); dz.classList.add('drag'); });
+  dz.addEventListener('dragleave', e => { e.stopPropagation(); dz.classList.remove('drag'); });
+  dz.addEventListener('drop', e => {
+    e.preventDefault(); e.stopPropagation(); dz.classList.remove('drag');
+    const file = e.dataTransfer.files[0];
+    if (!file) return;
+    window._dropping = true; setTimeout(()=>window._dropping=false,300);
+    const isVideo = /\.(mp4|mov|avi|mkv)$/i.test(file.name);
+    if (isVideo) uploadFile(file); else openEditor(file);
+  });
+}
+document.addEventListener('DOMContentLoaded', initDropZone);
 
 // ── Upload & Encode ───────────────────────────────────────────────────────────
 function uploadFile(file) {
@@ -781,15 +793,23 @@ def preview(bin_id, frame):
     bin_path = BIN_DIR / (bin_id + '.bin')
     preview_path = PREVIEW_DIR / f'{bin_id}_{frame}.png'
     if not preview_path.exists():
+        # Use encoder-generated preview for frame 0 if available
+        encoder_preview = PREVIEW_DIR / f'{bin_id}_preview.png'
+        if frame == 0 and encoder_preview.exists():
+            return send_file(str(encoder_preview), mimetype='image/png')
         decode_bin(str(bin_path), str(preview_path), frame=frame)
     return send_file(str(preview_path), mimetype='image/png')
 
 
 @app.route('/preview-thumb/<bin_id>')
 def preview_thumb(bin_id):
-    preview_path = PREVIEW_DIR / f'{bin_id}_0.png'
-    if preview_path.exists():
-        return send_file(str(preview_path), mimetype='image/png')
+    # Prefer encoder-generated preview (accurate colors)
+    for candidate in [
+        PREVIEW_DIR / f'{bin_id}_preview.png',
+        PREVIEW_DIR / f'{bin_id}_0.png',
+    ]:
+        if candidate.exists():
+            return send_file(str(candidate), mimetype='image/png')
     return '', 404
 
 
